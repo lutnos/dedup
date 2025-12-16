@@ -11,16 +11,30 @@ use walkdir::WalkDir;
 
 #[derive(Parser)]
 struct Options {
-    #[arg(short, long, value_name = "PATH")]
+    /// Directory to walk and SHA digest
+    #[arg(short, long, value_name = "DIRECTORY")]
     sha_path: Option<PathBuf>,
-    #[arg(short, long, value_name = "FILE")]
-    dedup_path: Option<PathBuf>,
+    /// Input file
+    #[arg(value_name = "FILE")]
+    file_path: Option<PathBuf>,
+    /// filter, rather than report
+    #[arg(short, long, value_name = "FILTER")]
+    filter: bool,
+    /// Count threshold
+    #[arg(short, long, value_name = "COUNT_THRESHOLD", default_value = "1")]
+    count_threshold: u64,
+    /// Match count
+    #[arg(long, value_name = "COUNT_EQUAL")]
+    count_equal: Option<u64>,
+    /// Match digest
+    #[arg(long, value_name = "DIGEST_EQUAL")]
+    digest_equal: Option<String>
 }
 
 fn main() {
     let options = Options::parse();
 
-    if options.dedup_path.is_none() {
+    if options.file_path.is_none() {
 
         for entry in WalkDir::new(options.sha_path.unwrap_or(".".into()))
             .into_iter()
@@ -44,27 +58,52 @@ fn main() {
         }
     } else {
 
-        if let Ok(lines) = read_lines(options.dedup_path.clone().unwrap()) {
+        if let Ok(lines) = read_lines(options.file_path.clone().unwrap()) {
             let mut map = HashMap::new();
-             for line in lines.map_while(Result::ok) {
-                 let (digest, _file_path) = line.split_once(' ').unwrap();
-                 let digest_again = &*digest;
-                 let count = map.entry(&digest_again).or_insert(0);
-                 *count += 1;
+            for line in lines.map_while(Result::ok) {
+                 match line.split_once(' ') {
+                     Some((digest, _file_path)) => {
+                         let count = map.entry(digest.to_string()).or_insert(0);
+                         *count += 1;
+                     }
+                     None => {}
+                 }
+
             }
 
-            if let Ok(lines_again) = read_lines(options.dedup_path.unwrap()) {
+            if let Ok(lines_again) = read_lines(options.file_path.unwrap()) {
                 for line in lines_again.map_while(Result::ok) {
-                    let (digest, file_path) = line.split_once(' ').unwrap();
-                    let digest_again = digest.clone();
-                    let count = map.get(&digest).copied().unwrap_or(0);
-                    println!("{} {} {}", count, digest_again, file_path);
+                    match line.split_once(' ') {
+                        Some((digest,
+                            file_path)) => {
+                            let count = map.get(digest).copied().unwrap_or(0);
+                            let visible = match options.count_equal {
+                                Some(c) => count == c,
+                                None => match options.digest_equal {
+                                    Some(ref d) => digest == d,
+                                    None => count > options.count_threshold
+                                    }
+                            };
+                            if visible {
+                                if options.filter {
+                                    println!("{} {}", digest, file_path);
+                                } else {
+                                    println!("{} {} {}", count, digest, file_path);
+                                }
+                            }
+                        }
+                        None => {}
+                    }
                 }
             } else {
-                println!("Dedup file not found the second time")
+                println!("File not found second time!")
             }
+
+//         let mut map_vec: Vec<_> = map.iter().collect();
+//         let x = map_vec.sort();
+
         } else {
-            println!("Dedup file not found")
+            println!("File not found")
         }
     }
 }
