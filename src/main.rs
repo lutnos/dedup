@@ -1,6 +1,9 @@
 use clap::Parser;
 use sha2::Digest;
 use sha2::Sha256;
+use std::cmp::Ordering::Equal;
+use std::cmp::Ordering::Greater;
+use std::cmp::Ordering::Less;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io;
@@ -20,22 +23,26 @@ struct Options {
     /// filter, rather than report
     #[arg(short, long, value_name = "FILTER")]
     filter: bool,
-    /// Count threshold
-    #[arg(short, long, value_name = "COUNT_THRESHOLD", default_value = "1")]
-    count_threshold: u64,
+    /// Count minimum
+    #[arg(short, long, value_name = "COUNT_MIN", default_value = "2")]
+    count_min: u64,
+    /// Count maximum
+    #[arg(long, value_name = "COUNT_MAX", default_value = "18446744073709551615")]
+    count_max: u64,
     /// Match count
     #[arg(long, value_name = "COUNT_EQUAL")]
     count_equal: Option<u64>,
     /// Match digest
     #[arg(long, value_name = "DIGEST_EQUAL")]
-    digest_equal: Option<String>
+    digest_equal: Option<String>,
+    /// Sorted
+    #[arg(long, value_name = "SORTED")]
+    sorted: bool
 }
 
 fn main() {
     let options = Options::parse();
-
     if options.file_path.is_none() {
-
         for entry in WalkDir::new(options.sha_path.unwrap_or(".".into()))
             .into_iter()
             {
@@ -57,7 +64,6 @@ fn main() {
             }
         }
     } else {
-
         if let Ok(lines) = read_lines(options.file_path.clone().unwrap()) {
             let mut map = HashMap::new();
             for line in lines.map_while(Result::ok) {
@@ -68,40 +74,71 @@ fn main() {
                      }
                      None => {}
                  }
-
             }
-
-            if let Ok(lines_again) = read_lines(options.file_path.unwrap()) {
-                for line in lines_again.map_while(Result::ok) {
-                    match line.split_once(' ') {
-                        Some((digest,
-                            file_path)) => {
-                            let count = map.get(digest).copied().unwrap_or(0);
-                            let visible = match options.count_equal {
-                                Some(c) => count == c,
-                                None => match options.digest_equal {
-                                    Some(ref d) => digest == d,
-                                    None => count > options.count_threshold
+            if options.sorted {
+                if let Ok(lines_again) = read_lines(options.file_path.unwrap()) {
+                    let mut map_vec: Vec<_> = lines_again.map(|res|
+                        match res.unwrap().split_once(' ') {
+                            Some((digest, file_path)) => {
+                                let count = map.get(digest).copied().unwrap_or(0);
+                                let visible = match options.count_equal {
+                                    Some(c) => count == c,
+                                    None => match options.digest_equal {
+                                        Some(ref d) => digest == d,
+                                        None => (count >= options.count_min) && (count <= options.count_max)
                                     }
-                            };
-                            if visible {
-                                if options.filter {
-                                    println!("{} {}", digest, file_path);
+                                };
+                                if visible {
+                                    Some((count, digest.to_string(), file_path.to_string()))
                                 } else {
-                                    println!("{} {} {}", count, digest, file_path);
+                                    None
                                 }
-                            }
-                        }
-                        None => {}
-                    }
+                            },
+                            None => None
+                        }).flatten().collect();
+                     map_vec.sort_by(|x, y| {
+                         match y.0.partial_cmp(&x.0).unwrap() {
+                             Equal => x.partial_cmp(y).unwrap(),
+                             Greater => Greater,
+                             Less => Less
+                             }
+                         }
+                     );
+                     for x in map_vec {
+                         println!("{} {} {}", x.0, x.1, x.2)
+                     }
+                } else {
+                    println!("File not found second time for sort!")
                 }
             } else {
-                println!("File not found second time!")
+                if let Ok(lines_again) = read_lines(options.file_path.unwrap()) {
+                    for line in lines_again.map_while(Result::ok) {
+                        match line.split_once(' ') {
+                            Some((digest,
+                                file_path)) => {
+                                let count = map.get(digest).copied().unwrap_or(0);
+                                let visible = match options.count_equal {
+                                    Some(c) => count == c,
+                                    None => match options.digest_equal {
+                                        Some(ref d) => digest == d,
+                                        None => (count >= options.count_min) && (count <= options.count_max)
+                                    }
+                                };
+                                if visible {
+                                    if options.filter {
+                                        println!("{} {}", digest, file_path);
+                                    } else {
+                                        println!("{} {} {}", count, digest, file_path);
+                                    }
+                                }
+                            }
+                            None => {}
+                        }
+                    }
+                } else {
+                    println!("File not found second time!")
+                }
             }
-
-//         let mut map_vec: Vec<_> = map.iter().collect();
-//         let x = map_vec.sort();
-
         } else {
             println!("File not found")
         }
