@@ -1,10 +1,10 @@
 use clap::Parser;
 use dedup::build_report;
+use dedup::decode_lines;
 use dedup::hash_reader;
 use dedup::ReportOptions;
 use std::fs::File;
 use std::io;
-use std::io::BufRead;
 use std::path::Path;
 use std::path::PathBuf;
 use walkdir::WalkDir;
@@ -102,6 +102,6 @@ fn read_lines<P>(filename: P) -> io::Result<Vec<String>>
 where
     P: AsRef<Path>,
 {
-    let file = File::open(filename)?;
-    io::BufReader::new(file).lines().collect()
+    let bytes = std::fs::read(filename)?;
+    decode_lines(&bytes)
 }
