@@ -1,10 +1,7 @@
 use clap::Parser;
-use sha2::Digest;
-use sha2::Sha256;
-use std::cmp::Ordering::Equal;
-use std::cmp::Ordering::Greater;
-use std::cmp::Ordering::Less;
-use std::collections::HashMap;
+use dedup::build_report;
+use dedup::hash_reader;
+use dedup::ReportOptions;
 use std::fs::File;
 use std::io;
 use std::io::BufRead;
@@ -37,116 +34,74 @@ struct Options {
     digest_equal: Option<String>,
     /// Sorted
     #[arg(long, value_name = "SORTED")]
-    sorted: bool
+    sorted: bool,
 }
 
 fn main() {
     let options = Options::parse();
-    if options.file_path.is_none() {
-        for entry in WalkDir::new(options.sha_path.unwrap_or(".".into()))
-            .into_iter()
-            {
-            let entry = entry.unwrap();
-            if entry.file_type().is_file() {
-                let file_path = entry.path();
-                let mut file = std::fs::File::open(file_path).unwrap();
-                let mut hasher = Sha256::new();
-                let res = io::copy(&mut file, &mut hasher);
-                match res {
-                    Ok(_) => {
-                        let x = hasher.finalize();
-                        println!("{:x} {}", x, file_path.display())
-                    }
-                    Err(err) => {
-                        println!("error {} {}", err, file_path.display())
-                    }
-                }
-            }
-        }
-    } else {
-        if let Ok(lines) = read_lines(options.file_path.clone().unwrap()) {
-            let mut map = HashMap::new();
-            for line in lines.map_while(Result::ok) {
-                 match line.split_once(' ') {
-                     Some((digest, _file_path)) => {
-                         let count = map.entry(digest.to_string()).or_insert(0);
-                         *count += 1;
-                     }
-                     None => {}
-                 }
-            }
-            if options.sorted {
-                if let Ok(lines_again) = read_lines(options.file_path.unwrap()) {
-                    let mut map_vec: Vec<_> = lines_again.map(|res|
-                        match res.unwrap().split_once(' ') {
-                            Some((digest, file_path)) => {
-                                let count = map.get(digest).copied().unwrap_or(0);
-                                let visible = match options.count_equal {
-                                    Some(c) => count == c,
-                                    None => match options.digest_equal {
-                                        Some(ref d) => digest == d,
-                                        None => (count >= options.count_min) && (count <= options.count_max)
-                                    }
-                                };
-                                if visible {
-                                    Some((count, digest.to_string(), file_path.to_string()))
-                                } else {
-                                    None
-                                }
-                            },
-                            None => None
-                        }).flatten().collect();
-                     map_vec.sort_by(|x, y| {
-                         match y.0.partial_cmp(&x.0).unwrap() {
-                             Equal => x.partial_cmp(y).unwrap(),
-                             Greater => Greater,
-                             Less => Less
-                             }
-                         }
-                     );
-                     for x in map_vec {
-                         println!("{} {} {}", x.0, x.1, x.2)
-                     }
-                } else {
-                    println!("File not found second time for sort!")
-                }
-            } else {
-                if let Ok(lines_again) = read_lines(options.file_path.unwrap()) {
-                    for line in lines_again.map_while(Result::ok) {
-                        match line.split_once(' ') {
-                            Some((digest,
-                                file_path)) => {
-                                let count = map.get(digest).copied().unwrap_or(0);
-                                let visible = match options.count_equal {
-                                    Some(c) => count == c,
-                                    None => match options.digest_equal {
-                                        Some(ref d) => digest == d,
-                                        None => (count >= options.count_min) && (count <= options.count_max)
-                                    }
-                                };
-                                if visible {
-                                    if options.filter {
-                                        println!("{} {}", digest, file_path);
-                                    } else {
-                                        println!("{} {} {}", count, digest, file_path);
-                                    }
-                                }
-                            }
-                            None => {}
-                        }
-                    }
-                } else {
-                    println!("File not found second time!")
-                }
-            }
-        } else {
-            println!("File not found")
-        }
+    if let Err(err) = run(options) {
+        eprintln!("{}", err);
     }
 }
 
-fn read_lines<P>(filename: P) -> io::Result<io::Lines<io::BufReader<File>>>
-where P: AsRef<Path>, {
+fn run(options: Options) -> io::Result<()> {
+    if let Some(file_path) = options.file_path.clone() {
+        run_report_mode(file_path, &options)
+    } else {
+        let root = options.sha_path.as_deref().unwrap_or(Path::new("."));
+        run_hash_mode(root)
+    }
+}
+
+fn run_hash_mode(root: &Path) -> io::Result<()> {
+    for entry in WalkDir::new(root).into_iter() {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                eprintln!("error {}", err);
+                continue;
+            }
+        };
+
+        if !entry.file_type().is_file() {
+            continue;
+        }
+
+        let file_path = entry.path();
+        match File::open(file_path) {
+            Ok(mut file) => match hash_reader(&mut file) {
+                Ok(digest) => println!("{} {}", digest, file_path.display()),
+                Err(err) => println!("error {} {}", err, file_path.display()),
+            },
+            Err(err) => println!("error {} {}", err, file_path.display()),
+        }
+    }
+
+    Ok(())
+}
+
+fn run_report_mode(file_path: PathBuf, options: &Options) -> io::Result<()> {
+    let lines = read_lines(file_path)?;
+    let report_options = ReportOptions {
+        filter: options.filter,
+        count_min: options.count_min,
+        count_max: options.count_max,
+        count_equal: options.count_equal,
+        digest_equal: options.digest_equal.clone(),
+        sorted: options.sorted,
+    };
+
+    for line in build_report(&lines, &report_options) {
+        println!("{}", line);
+    }
+
+    Ok(())
+}
+
+fn read_lines<P>(filename: P) -> io::Result<Vec<String>>
+where
+    P: AsRef<Path>,
+{
     let file = File::open(filename)?;
-    Ok(io::BufReader::new(file).lines())
+    io::BufReader::new(file).lines().collect()
 }
