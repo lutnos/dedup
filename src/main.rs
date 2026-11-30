@@ -10,29 +10,30 @@ use std::path::PathBuf;
 use walkdir::WalkDir;
 
 #[derive(Parser)]
+#[command(about = "Find duplicate files by hashing a directory or filtering a digest report.")]
 struct Options {
-    /// Directory to walk and SHA digest
+    /// Recursively hash files under this directory instead of reading a report file
     #[arg(short, long, value_name = "DIRECTORY")]
     sha_path: Option<PathBuf>,
-    /// Input file
+    /// Read digest-and-path entries from this report file
     #[arg(value_name = "FILE")]
     file_path: Option<PathBuf>,
-    /// filter, rather than report
+    /// Print matching digest-and-path entries without their occurrence counts
     #[arg(short, long, value_name = "FILTER")]
     filter: bool,
-    /// Count minimum
+    /// Include digests found at least this many times
     #[arg(short, long, value_name = "COUNT_MIN", default_value = "2")]
     count_min: u64,
-    /// Count maximum
+    /// Include digests found no more than this many times
     #[arg(long, value_name = "COUNT_MAX", default_value = "18446744073709551615")]
     count_max: u64,
-    /// Match count
+    /// Include only digests found exactly this many times; takes precedence over other count and digest filters
     #[arg(long, value_name = "COUNT_EQUAL")]
     count_equal: Option<u64>,
-    /// Match digest
+    /// Include only entries with this digest (unless --count-equal is set)
     #[arg(long, value_name = "DIGEST_EQUAL")]
     digest_equal: Option<String>,
-    /// Sorted
+    /// Sort entries by descending occurrence count, then by digest and path
     #[arg(long, value_name = "SORTED")]
     sorted: bool,
 }
